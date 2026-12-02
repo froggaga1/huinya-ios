@@ -1,0 +1,6 @@
+build/
+Huinya.xcodeproj/
+Payload/
+*.ipa
+build.log
+.DS_Store

@@ -1,0 +1,64 @@
+name: Huinya
+options:
+  bundleIdPrefix: dev.burgers
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+    DEVELOPMENT_TEAM: ""
+
+targets:
+  # libopus 1.5, plain C float build (no SIMD, no neural extras).
+  Opus:
+    type: library.static
+    platform: iOS
+    sources:
+      - path: Opus
+        excludes:
+          - COPYING
+    settings:
+      base:
+        USE_HEADERMAP: "NO"
+        GCC_PREPROCESSOR_DEFINITIONS:
+          - "$(inherited)"
+          - OPUS_BUILD=1
+          - USE_ALLOCA=1
+          - HAVE_LRINTF=1
+          - HAVE_LRINT=1
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/Opus/include"
+          - "$(SRCROOT)/Opus/celt"
+          - "$(SRCROOT)/Opus/silk"
+          - "$(SRCROOT)/Opus/silk/float"
+          - "$(SRCROOT)/Opus/src"
+        GCC_WARN_INHIBIT_ALL_WARNINGS: "YES"
+        GCC_OPTIMIZATION_LEVEL: "3"
+
+  Huinya:
+    type: application
+    platform: iOS
+    sources:
+      - path: Huinya
+    dependencies:
+      - target: Opus
+    settings:
+      base:
+        PRODUCT_NAME: Huinya
+        PRODUCT_BUNDLE_IDENTIFIER: dev.burgers.huinya
+        INFOPLIST_FILE: Huinya/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: Huinya/Bridge/Huinya-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/Opus/include"
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_BITCODE: "NO"
+        GENERATE_INFOPLIST_FILE: "NO"

@@ -1,0 +1,59 @@
+name: Build iPhone app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (unsigned — SideStore signs it on the phone)
+        run: |
+          xcodebuild -version
+          if ! xcodebuild -project Huinya.xcodeproj -target Huinya -configuration Release -sdk iphoneos \
+              SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+              build > build.log 2>&1; then
+            echo "::group::Errors"
+            grep -E "error:|fatal error" -A4 build.log | head -200
+            echo "::endgroup::"
+            tail -50 build.log
+            exit 1
+          fi
+          grep -E "warning:" build.log | grep -v "/Opus/" | sort -u | head -50 || true
+          tail -5 build.log
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+
+      - name: Package .ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/Huinya.app Payload/
+          zip -qry Huinya.ipa Payload
+          ls -lh Huinya.ipa
+
+      - name: Publish to the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || \
+            gh release create latest --title "Хуйня для iPhone" \
+              --notes "Скачай Huinya.ipa на айфоне и открой через SideStore. Инструкция — в README."
+          gh release upload latest Huinya.ipa --clobber
