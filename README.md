@@ -23,7 +23,8 @@ SideStore (10 секунд, комп не нужен).
 
 ### 2. Ставим Хуйню
 
-1. На айфоне в Safari открой страницу релиза (ссылку даст друг) и скачай **Huinya.ipa**.
+1. На айфоне в Safari открой <https://github.com/froggaga1/huinya-ios/releases/download/latest/Huinya.ipa>
+   и скачай **Huinya.ipa**.
 2. Открой SideStore → **My Apps** → **+** вверху → выбери `Huinya.ipa` в «Загрузках».
 3. Готово, иконка с зелёными полосками появится на экране.
 
