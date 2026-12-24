@@ -12,7 +12,7 @@ extension AppModel {
             guard let self = self else { return }
             log += "active=\(self.active) net=\(self.netState) shared=\(self.shared != nil) open=\(self.screenOpen) ready=\(self.screenReady)"
                 + " frames=\(self.screen.frames) failures=\(self.screen.failures) sound=\(self.screen.sound.packets)"
-                + " played=\(self.screen.sound.peak.pointee) playback=\(self.playbackRunning) toast=\(self.toast ?? "-")\n"
+                + " played=\(self.screen.sound.peak.pointee) playback=\(self.playbackRunning) mic=\(self.micReport) toast=\(self.toast ?? "-")\n"
             self.screen.sound.peak.pointee = 0
             try? log.write(to: file, atomically: true, encoding: .utf8)
         }

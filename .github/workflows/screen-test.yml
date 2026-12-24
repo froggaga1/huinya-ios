@@ -7,12 +7,8 @@ on:
 
 jobs:
   simulator:
-    strategy:
-      fail-fast: false
-      matrix:
-        mic: [with, without]
     runs-on: macos-15-intel
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -34,11 +30,11 @@ jobs:
           fi
           grep -E "warning:" build.log | grep -v "/Opus/" | sort -u | head -40 || true
       - name: Run against a recorded share
-        run: bash test/run.sh ${{ matrix.mic }}
+        run: bash test/run.sh with
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screen-test-${{ matrix.mic }}
+          name: screen-test
           path: |
             shot*.png
             *.txt

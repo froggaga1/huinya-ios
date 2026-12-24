@@ -27,11 +27,12 @@ def serve(c):
         return b
     def play():
         watching.wait()
-        t0, base = time.time(), media[0][0]
-        for ms, kind, d in media:
-            time.sleep(max(0, (ms - base) / 1000 - (time.time() - t0)))
-            if not watching.is_set(): return
-            send(0x86, b"\0\1" + bytes([kind]) + d)
+        for _ in range(3):
+            t0, base = time.time(), media[0][0]
+            for ms, kind, d in media:
+                time.sleep(max(0, (ms - base) / 1000 - (time.time() - t0)))
+                if not watching.is_set(): return
+                send(0x86, b"\0\1" + bytes([kind]) + d)
         time.sleep(3)
         send(0x86, b"\0\1\0")
         print("stopped sharing", flush=True)

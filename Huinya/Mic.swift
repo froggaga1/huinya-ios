@@ -114,7 +114,10 @@ final class MicPipeline {
         restartEngine()
     }
 
-    var playbackRunning: Bool { running && playbackNode != nil }
+    var playbackRunning: Bool { running && playbackNode != nil && engine.isRunning }
+    /// For the simulator test: pieces of sound the microphone has given so far, and how the engine was started.
+    private(set) var micBuffers = 0
+    private(set) var startedAs = "-"
 
     // MARK: - engine
 
@@ -130,6 +133,7 @@ final class MicPipeline {
         for (vp, play) in tries {
             do {
                 try startEngine(voiceProcessing: vp, playback: play)
+                startedAs = "vp=\(vp),play=\(play)"
                 return
             } catch {
                 lastError = error
@@ -221,6 +225,7 @@ final class MicPipeline {
 
     /// Audio thread: whatever the hardware gives → 48 kHz mono.
     private func convert(_ buffer: AVAudioPCMBuffer) {
+        micBuffers += 1
         guard let conv = converter, buffer.frameLength > 0 else { return }
         let ratio = outFormat.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 64)
