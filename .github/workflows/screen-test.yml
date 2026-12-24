@@ -28,31 +28,13 @@ jobs:
           xcrun simctl boot $UDID
       - name: Build
         run: |
-          if ! xcodebuild -project Huinya.xcodeproj -target Huinya -configuration Debug -sdk iphonesimulator -arch x86_64 \
+          if ! xcodebuild -project Huinya.xcodeproj -target Huinya -configuration Release -sdk iphonesimulator -arch x86_64 \
               SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO build > build.log 2>&1; then
             grep -E "error:" -A4 build.log | head -100; tail -30 build.log; exit 1
           fi
           grep -E "warning:" build.log | grep -v "/Opus/" | sort -u | head -40 || true
       - name: Run against a recorded share
-        run: |
-          APP=build/Debug-iphonesimulator/Huinya.app
-          /usr/libexec/PlistBuddy -c "Delete :UIRequiredDeviceCapabilities" $APP/Info.plist || true
-          codesign --force --sign - $APP
-          python3 test/fake_relay.py test/pattern.huy > relay.txt 2>&1 &
-          xcrun simctl bootstatus $UDID -b
-          xcrun simctl install $UDID $APP
-          xcrun simctl privacy $UDID grant microphone dev.burgers.huinya
-          if [ "${{ matrix.mic }}" = without ]; then NOMIC=YES; else NOMIC=NO; fi
-          xcrun simctl launch --console-pty $UDID dev.burgers.huinya -selftest YES -nomic $NOMIC -address 127.0.0.1:25599 -key testkey -room TEST > console.txt 2>&1 &
-          sleep 5
-          for i in 1 2 3 4 5 6 7 8 9; do sleep 1; xcrun simctl io $UDID screenshot shot$i.png; done
-          sleep 15
-          DATA=$(xcrun simctl get_app_container $UDID dev.burgers.huinya data)
-          cp "$DATA/Documents/selftest.txt" . || echo "no selftest.txt"
-          tail -n 60 selftest.txt relay.txt console.txt || true
-          xcrun simctl spawn $UDID log show --last 4m --style compact --predicate 'process == "Huinya" AND messageType >= 16' 2>/dev/null | tail -200 > syslog.txt || true
-          ls ~/Library/Logs/DiagnosticReports/ | grep -i huinya || true
-          cp ~/Library/Logs/DiagnosticReports/Huinya* . 2>/dev/null || true
+        run: bash test/run.sh ${{ matrix.mic }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
