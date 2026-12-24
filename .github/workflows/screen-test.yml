@@ -1,0 +1,53 @@
+name: Screen share in the simulator
+
+on:
+  push:
+    branches: [screen-test]
+  workflow_dispatch:
+
+jobs:
+  simulator:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Boot a simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'Pro' in x['name'] and 'iPhone' in x['name']][-1])")
+          echo "UDID=$UDID" >> $GITHUB_ENV
+          xcrun simctl boot $UDID
+      - name: Build
+        run: |
+          if ! xcodebuild -project Huinya.xcodeproj -target Huinya -configuration Release -sdk iphonesimulator -arch x86_64 \
+              SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO build > build.log 2>&1; then
+            grep -E "error:" -A4 build.log | head -100; tail -30 build.log; exit 1
+          fi
+          grep -E "warning:" build.log | grep -v "/Opus/" | sort -u | head -40 || true
+      - name: Run against a recorded share
+        run: |
+          APP=build/Release-iphonesimulator/Huinya.app
+          /usr/libexec/PlistBuddy -c "Delete :UIRequiredDeviceCapabilities" $APP/Info.plist || true
+          codesign --force --sign - $APP
+          python3 test/fake_relay.py test/pattern.huy > relay.txt 2>&1 &
+          xcrun simctl bootstatus $UDID -b
+          xcrun simctl install $UDID $APP
+          xcrun simctl privacy $UDID grant microphone dev.burgers.huinya
+          xcrun simctl launch $UDID dev.burgers.huinya -selftest YES -address 127.0.0.1:25599 -key testkey -room TEST
+          for i in 1 2 3 4 5 6 7 8; do sleep 2; xcrun simctl io $UDID screenshot shot$i.png; done
+          sleep 5; xcrun simctl io $UDID screenshot shot9.png
+          DATA=$(xcrun simctl get_app_container $UDID dev.burgers.huinya data)
+          cat "$DATA/Documents/selftest.txt" | tee selftest.txt
+          cat relay.txt
+          ls ~/Library/Logs/DiagnosticReports/ | grep -i huinya || true
+          cp ~/Library/Logs/DiagnosticReports/Huinya* . 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screen-test
+          path: |
+            shot*.png
+            *.txt
+            *.ips
+            build.log

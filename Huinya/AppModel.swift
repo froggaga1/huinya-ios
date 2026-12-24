@@ -6,6 +6,7 @@ final class AppModel: ObservableObject {
     private let defaults = UserDefaults.standard
     private let relay = RelayClient()
     private let mic = MicPipeline()
+    let screen = ScreenPlayer()
 
     // Remembered between launches.
     @Published var address: String { didSet { defaults.set(address, forKey: "address") } }
@@ -22,7 +23,19 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// A friend's screen opens by itself as soon as they share it.
+    @Published var screenAuto: Bool { didSet { defaults.set(screenAuto, forKey: "screenAuto") } }
+    @Published var screenVolume: Float {
+        didSet {
+            defaults.set(screenVolume, forKey: "screenVolume")
+            screen.sound.volume = screenVolume
+        }
+    }
+
     // Live.
+    @Published private(set) var shared: ScreenPlayer.Info?
+    @Published var screenOpen = false { didSet { if screenOpen != oldValue { screenOpenChanged() } } }
+    @Published private(set) var screenReady = false
     @Published var muted = false { didSet { pushSettings() } }
     @Published var talkHeld = false { didSet { pushSettings() } }
     @Published private(set) var active = false
@@ -36,6 +49,8 @@ final class AppModel: ObservableObject {
     @Published var micDenied = false
 
     private var toastWork: DispatchWorkItem?
+    private var screenDismissed = false
+    private var reconnectWork: DispatchWorkItem?
 
     init() {
         address = defaults.string(forKey: "address") ?? ""
@@ -46,6 +61,8 @@ final class AppModel: ObservableObject {
         gain = defaults.object(forKey: "gain") as? Float ?? 1
         gateDb = defaults.object(forKey: "gate") as? Float ?? -45
         voiceProcessing = defaults.object(forKey: "vp") as? Bool ?? true
+        screenAuto = defaults.object(forKey: "screenAuto") as? Bool ?? true
+        screenVolume = defaults.object(forKey: "screenVolume") as? Float ?? 1
 
         relay.onState = { [weak self] state, message in
             guard let self = self else { return }
@@ -53,7 +70,13 @@ final class AppModel: ObservableObject {
             self.message = message
             if state == .failed { self.stopAll(keepMessage: true) }
             if state != .online { self.members = [] }
+            if state == .online { self.screenAfterReconnect() }
         }
+        relay.onScreen = { [weak self] from, kind, data in self?.screen.handle(from: from, kind: kind, data: data) }
+        screen.watch = { [weak self] action in self?.relay.sendWatch(action) }
+        screen.sound.volume = screenVolume
+        screen.onSharing = { [weak self] info in self?.sharingChanged(info) }
+        screen.onFirstFrame = { [weak self] in withAnimation(.easeOut(duration: 0.3)) { self?.screenReady = true } }
         relay.onMembers = { [weak self] in self?.members = $0 }
         relay.onRtt = { [weak self] in self?.rtt = $0 }
         relay.onRoom = { [weak self] code in
@@ -73,9 +96,67 @@ final class AppModel: ObservableObject {
         pushSettings()
     }
 
+    var playbackRunning: Bool { mic.playbackRunning }
+
     var hasInvite: Bool { !address.trimmed.isEmpty && !key.trimmed.isEmpty && !room.trimmed.isEmpty }
 
     var receiverNames: [String] { members.filter { $0.isReceiver }.map { $0.name } }
+
+    // MARK: - friend's screen
+
+    var sharerName: String {
+        guard let shared = shared else { return "" }
+        return members.first { $0.id == shared.from }?.name ?? "Друг"
+    }
+
+    private func sharingChanged(_ info: ScreenPlayer.Info?) {
+        reconnectWork?.cancel()
+        let isNew = shared == nil
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) { shared = info }
+        guard info != nil else {
+            screenDismissed = false
+            screenOpen = false
+            return
+        }
+        if isNew && active && screenAuto && !screenDismissed && !screenOpen { screenOpen = true }
+    }
+
+    /// Back in the room: if the screen is still shared, the relay says so at once.
+    private func screenAfterReconnect() {
+        guard shared != nil else { return }
+        reconnectWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.sharingChanged(nil) }
+        reconnectWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    func closeScreen() {
+        screenDismissed = true
+        screenOpen = false
+    }
+
+    private func screenOpenChanged() {
+        UIApplication.shared.isIdleTimerDisabled = screenOpen
+        if screenOpen {
+            screenReady = false
+            screen.start()
+            mic.setPlayback(screen.sound)
+        } else {
+            screen.stop()
+            mic.setPlayback(nil)
+        }
+    }
+
+    /// Nobody sees the picture in the background: don't spend mobile data on it. The voice keeps going.
+    func scenePhaseChanged(_ phase: ScenePhase) {
+        guard screenOpen else { return }
+        if phase == .background {
+            screen.stop()
+        } else if phase == .active, !screen.isPlaying {
+            screenReady = false
+            screen.start()
+        }
+    }
 
     // MARK: - actions
 
@@ -118,6 +199,10 @@ final class AppModel: ObservableObject {
     }
 
     private func stopAll(keepMessage: Bool) {
+        screenOpen = false
+        shared = nil
+        screenDismissed = false
+        reconnectWork?.cancel()
         if !keepMessage { relay.stop() }
         mic.stop()
         active = false

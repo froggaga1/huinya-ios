@@ -33,6 +33,8 @@ final class MicPipeline {
                                           interleaved: false)!
     private var converter: AVAudioConverter?
     private var voiceProcessing = false
+    private var playback: ScreenSound?
+    private var playbackNode: AVAudioSourceNode?
     private var observers: [NSObjectProtocol] = []
     private var lastStart = Date.distantPast
 
@@ -74,14 +76,7 @@ final class MicPipeline {
         }
         guard encoder != nil else { throw MicError.noEncoder }
 
-        do {
-            try startEngine(voiceProcessing: vp)
-        } catch {
-            // Voice processing is picky on some routes; plain mic always works.
-            guard vp else { throw error }
-            teardownEngine()
-            try startEngine(voiceProcessing: false)
-        }
+        try startEngine()
         running = true
         observe()
     }
@@ -103,11 +98,46 @@ final class MicPipeline {
         DispatchQueue.main.async { self.onMeter?(-90, false) }
     }
 
+    /// Plays the sound of a friend's screen next to the microphone, nil = stop. The mic pauses for a moment.
+    func setPlayback(_ sound: ScreenSound?) {
+        guard sound !== playback else { return }
+        playback = sound
+        restartEngine()
+    }
+
+    var playbackRunning: Bool { running && playbackNode != nil }
+
     // MARK: - engine
 
-    private func startEngine(voiceProcessing vp: Bool) throws {
+    /// Voice processing is picky on some routes, and so may be playback; the plain mic must always work.
+    private func startEngine() throws {
+        var tries = [(voiceProcessing, playback != nil)]
+        if voiceProcessing { tries.append((false, playback != nil)) }
+        if playback != nil {
+            tries.append((voiceProcessing, false))
+            if voiceProcessing { tries.append((false, false)) }
+        }
+        var lastError: Error = MicError.noInput
+        for (vp, play) in tries {
+            do {
+                try startEngine(voiceProcessing: vp, playback: play)
+                return
+            } catch {
+                lastError = error
+                teardownEngine()
+            }
+        }
+        throw lastError
+    }
+
+    private func startEngine(voiceProcessing vp: Bool, playback play: Bool) throws {
         let input = engine.inputNode
         if vp { try input.setVoiceProcessingEnabled(true) }
+        if play, let node = playback?.makeNode() {
+            engine.attach(node)
+            engine.connect(node, to: engine.mainMixerNode, format: ScreenSound.format)
+            playbackNode = node
+        }
         let inFormat = input.outputFormat(forBus: 0)
         guard inFormat.sampleRate > 0, inFormat.channelCount > 0,
               let conv = AVAudioConverter(from: inFormat, to: outFormat) else {
@@ -126,6 +156,11 @@ final class MicPipeline {
     private func teardownEngine() {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        if let node = playbackNode {
+            engine.disconnectNodeOutput(node)
+            engine.detach(node)
+            playbackNode = nil
+        }
         if engine.inputNode.isVoiceProcessingEnabled {
             try? engine.inputNode.setVoiceProcessingEnabled(false)
         }
@@ -137,12 +172,7 @@ final class MicPipeline {
         teardownEngine()
         do {
             try? AVAudioSession.sharedInstance().setActive(true)
-            do {
-                try startEngine(voiceProcessing: voiceProcessing)
-            } catch {
-                teardownEngine()
-                try startEngine(voiceProcessing: false)
-            }
+            try startEngine()
         } catch {
             stop()
             DispatchQueue.main.async { self.onStopped?("Микрофон занят другим приложением") }

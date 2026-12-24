@@ -3,6 +3,7 @@ import UIKit
 
 struct ContentView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -16,6 +17,9 @@ struct ContentView: View {
                     StatusBanner()
                     if model.active && model.netState == .online {
                         MembersCard().transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                    if model.active && model.shared != nil {
+                        ScreenCard().transition(.move(edge: .top).combined(with: .opacity))
                     }
                     InviteCard().appearIn(0.2)
                     MicCard().appearIn(0.25)
@@ -32,6 +36,8 @@ struct ContentView: View {
             ToastView()
         }
         .preferredColorScheme(.dark)
+        .fullScreenCover(isPresented: $model.screenOpen) { ScreenView().environmentObject(model) }
+        .onChange(of: scenePhase) { model.scenePhaseChanged($0) }
         .alert("Нет доступа к микрофону", isPresented: $model.micDenied) {
             Button("Открыть настройки") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }

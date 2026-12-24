@@ -57,11 +57,13 @@ private enum Wire {
     static let cHello: UInt8 = 0x01
     static let cAudio: UInt8 = 0x02
     static let cPing: UInt8 = 0x03
+    static let cWatch: UInt8 = 0x06
 
     static let sWelcome: UInt8 = 0x81
     static let sError: UInt8 = 0x82
     static let sMembers: UInt8 = 0x83
     static let sPong: UInt8 = 0x85
+    static let sScreen: UInt8 = 0x86
 
     static func frame(_ type: UInt8, _ payload: [UInt8]) -> Data {
         let len = payload.count + 1
@@ -123,6 +125,8 @@ final class RelayClient {
     var onMembers: (([Member]) -> Void)?
     var onRtt: ((Int) -> Void)?
     var onRoom: ((String) -> Void)?
+    /// A friend's screen: sender, kind, data. The one callback that stays on the network queue.
+    var onScreen: ((UInt16, Int, ArraySlice<UInt8>) -> Void)?
 
     private let queue = DispatchQueue(label: "huinya.net")
     private var params: ConnectParams?
@@ -168,6 +172,14 @@ final class RelayClient {
             var payload = [UInt8(seq >> 8), UInt8(seq & 0xFF)]
             payload.append(contentsOf: packet)
             c.send(content: Wire.frame(Wire.cAudio, payload), completion: .idempotent)
+        }
+    }
+
+    /// ScreenPlayer.Watch: start or stop watching the shared screen, or ask for a whole picture.
+    func sendWatch(_ action: UInt8) {
+        queue.async {
+            guard self.state == .online, let c = self.conn else { return }
+            c.send(content: Wire.frame(Wire.cWatch, [action]), completion: .idempotent)
         }
     }
 
@@ -339,6 +351,9 @@ final class RelayClient {
                 members.append(Member(id: id, role: role, name: name))
             }
             DispatchQueue.main.async { self.onMembers?(members) }
+        case Wire.sScreen:
+            guard payload.count >= 3 else { break }
+            onScreen?(UInt16(payload[0]) << 8 | UInt16(payload[1]), Int(payload[2]), payload[3...])
         case Wire.sPong:
             let sent = r.u64()
             if r.ok {

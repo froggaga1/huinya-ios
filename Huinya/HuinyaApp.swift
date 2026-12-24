@@ -9,6 +9,9 @@ struct HuinyaApp: App {
             ContentView()
                 .environmentObject(model)
                 .preferredColorScheme(.dark)
+                #if targetEnvironment(simulator)
+                .onAppear { model.selfTestIfAsked() }
+                #endif
         }
     }
 }
