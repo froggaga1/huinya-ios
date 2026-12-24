@@ -50,6 +50,15 @@ final class MicPipeline {
 
     private(set) var running = false
 
+    /// The build machine's simulator has no microphone and hangs when asked for one: test the rest without it.
+    private let inputDisabled: Bool = {
+        #if targetEnvironment(simulator)
+        return UserDefaults.standard.bool(forKey: "nomic")
+        #else
+        return false
+        #endif
+    }()
+
     var settings: TalkSettings {
         get { lock.lock(); defer { lock.unlock() }; return settingsStore }
         set { lock.lock(); settingsStore = newValue; lock.unlock() }
@@ -131,13 +140,20 @@ final class MicPipeline {
     }
 
     private func startEngine(voiceProcessing vp: Bool, playback play: Bool) throws {
-        let input = engine.inputNode
-        if vp { try input.setVoiceProcessingEnabled(true) }
+        if vp && !inputDisabled { try engine.inputNode.setVoiceProcessingEnabled(true) }
         if play, let node = playback?.makeNode() {
             engine.attach(node)
             engine.connect(node, to: engine.mainMixerNode, format: ScreenSound.format)
             playbackNode = node
         }
+        if inputDisabled {
+            if play {
+                engine.prepare()
+                try engine.start()
+            }
+            return
+        }
+        let input = engine.inputNode
         let inFormat = input.outputFormat(forBus: 0)
         guard inFormat.sampleRate > 0, inFormat.channelCount > 0,
               let conv = AVAudioConverter(from: inFormat, to: outFormat) else {
@@ -154,14 +170,14 @@ final class MicPipeline {
     }
 
     private func teardownEngine() {
-        engine.inputNode.removeTap(onBus: 0)
+        if !inputDisabled { engine.inputNode.removeTap(onBus: 0) }
         engine.stop()
         if let node = playbackNode {
             engine.disconnectNodeOutput(node)
             engine.detach(node)
             playbackNode = nil
         }
-        if engine.inputNode.isVoiceProcessingEnabled {
+        if !inputDisabled && engine.inputNode.isVoiceProcessingEnabled {
             try? engine.inputNode.setVoiceProcessingEnabled(false)
         }
         converter = nil
