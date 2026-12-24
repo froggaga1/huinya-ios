@@ -97,7 +97,7 @@ final class AppModel: ObservableObject {
     }
 
     var playbackRunning: Bool { mic.playbackRunning }
-    var micReport: String { "\(mic.micBuffers) \(mic.startedAs)" }
+    var micReport: String { "\(mic.micBuffers) \(mic.startedAs) running=\(mic.engineRunning) restarts=\(mic.restarts)" }
 
     var hasInvite: Bool { !address.trimmed.isEmpty && !key.trimmed.isEmpty && !room.trimmed.isEmpty }
 

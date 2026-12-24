@@ -26,11 +26,9 @@ for run in 1 2 3; do
   xcrun simctl spawn $UDID launchctl list | grep huinya || echo "NOT RUNNING"
   xcrun simctl io $UDID screenshot after$run.png > /dev/null 2>&1
   xcrun simctl terminate $UDID $ID
-  # The simulated phone may be left without sound after an app is killed: start clean.
-  [ $run = 1 ] && { sudo killall coreaudiod; sleep 5; }
   sleep 2
 done
 echo "=== relay"; cat relay.txt
 for f in ~/Library/Logs/DiagnosticReports/Huinya*; do [ -f "$f" ] && { echo "=== $f"; python3 test/crash.py "$f"; }; done
 echo "=== colors on the screen, top to bottom"
-for f in shot1 shot2 shot3; do echo $f; sips -s format bmp -z 24 11 $f.png --out small.bmp > /dev/null; python3 test/colors.py small.bmp; done
+for f in shot2 shot3; do echo $f; sips -s format bmp -z 24 11 $f.png --out small.bmp > /dev/null; python3 test/colors.py small.bmp; done

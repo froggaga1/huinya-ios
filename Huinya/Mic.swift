@@ -37,6 +37,10 @@ final class MicPipeline {
     private var playbackNode: AVAudioSourceNode?
     private var observers: [NSObjectProtocol] = []
     private var lastStart = Date.distantPast
+    private var watchdog: Timer?
+    private var interrupted = false    // a phone call has the microphone
+    private var revivals = 0           // restarts in a row that didn't help
+    private(set) var restarts = 0
 
     // audio queue
     private var encoder: OpaquePointer?
@@ -95,7 +99,14 @@ final class MicPipeline {
         running = false
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         observers.removeAll()
+        watchdog?.invalidate()
+        watchdog = nil
+        interrupted = false
+        revivals = 0
         teardownEngine()
+        if !inputDisabled && engine.inputNode.isVoiceProcessingEnabled {
+            try? engine.inputNode.setVoiceProcessingEnabled(false)
+        }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         queue.sync {
             huinya_encoder_destroy(encoder)
@@ -118,6 +129,7 @@ final class MicPipeline {
     /// For the simulator test: pieces of sound the microphone has given so far, and how the engine was started.
     private(set) var micBuffers = 0
     private(set) var startedAs = "-"
+    var engineRunning: Bool { engine.isRunning }
 
     // MARK: - engine
 
@@ -144,7 +156,10 @@ final class MicPipeline {
     }
 
     private func startEngine(voiceProcessing vp: Bool, playback play: Bool) throws {
-        if vp && !inputDisabled { try engine.inputNode.setVoiceProcessingEnabled(true) }
+        // Switching it rebuilds the audio unit and the system stops the engine a moment later: only when it really changes.
+        if !inputDisabled && engine.inputNode.isVoiceProcessingEnabled != vp {
+            try engine.inputNode.setVoiceProcessingEnabled(vp)
+        }
         if play, let node = playback?.makeNode() {
             engine.attach(node)
             engine.connect(node, to: engine.mainMixerNode, format: ScreenSound.format)
@@ -181,19 +196,18 @@ final class MicPipeline {
             engine.detach(node)
             playbackNode = nil
         }
-        if !inputDisabled && engine.inputNode.isVoiceProcessingEnabled {
-            try? engine.inputNode.setVoiceProcessingEnabled(false)
-        }
         converter = nil
     }
 
-    private func restartEngine() {
+    private func restartEngine(orStop: Bool = true) {
         guard running else { return }
+        restarts += 1
         teardownEngine()
         do {
             try? AVAudioSession.sharedInstance().setActive(true)
             try startEngine()
         } catch {
+            guard orStop else { return } // the watchdog tries again
             stop()
             DispatchQueue.main.async { self.onStopped?("Микрофон занят другим приложением") }
         }
@@ -207,6 +221,7 @@ final class MicPipeline {
             guard let self = self,
                   let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            self.interrupted = type == .began
             if type == .ended { self.restartEngine() }
         })
         observers.append(nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil,
@@ -215,10 +230,25 @@ final class MicPipeline {
         })
         observers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
                                         queue: .main) { [weak self] _ in
-            // Starting the engine itself can post this; only react to real route changes.
+            // Starting the engine itself can post this; the watchdog looks whether it survived.
             guard let self = self, Date().timeIntervalSince(self.lastStart) > 1 else { return }
             self.restartEngine()
         })
+        watchdog = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.revive() }
+    }
+
+    /// The system can stop the engine without an error. The voice must come back by itself.
+    private func revive() {
+        guard running, !interrupted, Date().timeIntervalSince(lastStart) > 0.4 else { return }
+        if engine.isRunning {
+            if Date().timeIntervalSince(lastStart) > 3 { revivals = 0 }
+            return
+        }
+        if inputDisabled && playback == nil { return }
+        guard revivals < 8 else { return }
+        revivals += 1
+        if revivals > 3 { playback = nil } // a friend's voice matters more than the sound of the screen
+        restartEngine(orStop: revivals == 8)
     }
 
     // MARK: - processing
