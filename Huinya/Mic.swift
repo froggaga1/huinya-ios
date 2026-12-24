@@ -39,7 +39,8 @@ final class MicPipeline {
     // audio queue
     private var encoder: OpaquePointer?
     private var pending: [Float] = []
-    private var prev: [Float] = []
+    private var limiter: UnsafeMutableRawPointer?
+    private var past: [[Float]] = []   // the last 60 ms before the gate opened
     private var hang = 0
     private var seq: UInt16 = 0
     private var shownDb: Float = -90
@@ -65,8 +66,9 @@ final class MicPipeline {
 
         queue.sync {
             if encoder == nil { encoder = huinya_encoder_create() }
+            if limiter == nil { limiter = huinya_limiter_create() }
             pending.removeAll()
-            prev.removeAll()
+            past.removeAll()
             hang = 0
             shownDb = -90
         }
@@ -94,6 +96,8 @@ final class MicPipeline {
         queue.sync {
             huinya_encoder_destroy(encoder)
             encoder = nil
+            huinya_limiter_destroy(limiter)
+            limiter = nil
             pending.removeAll()
         }
         DispatchQueue.main.async { self.onMeter?(-90, false) }
@@ -206,32 +210,54 @@ final class MicPipeline {
     private func process(_ input: [Float]) {
         let s = settings
         var frame = input
-        var sum: Double = 0
-        for i in 0..<frameSize {
-            let v = max(-1, min(1, frame[i] * s.gain))
-            frame[i] = v
-            sum += Double(v) * Double(v)
+        frame.withUnsafeMutableBufferPointer { p in
+            huinya_limiter_process(limiter, p.baseAddress, Int32(frameSize), s.gain)
         }
+        var sum: Double = 0
+        for v in frame { sum += Double(v) * Double(v) }
         let db = Float(10 * log10(sum / Double(frameSize) + 1e-10))
         shownDb = db > shownDb ? db : max(db, shownDb - 1.5)
 
-        let open = !s.muted && (s.pushToTalk ? s.keyDown : db > s.gateDb)
+        // Once open, the gate closes 6 dB lower, so quiet ends of words don't make it flutter.
+        let threshold: Float = hang > 0 ? s.gateDb - 6 : s.gateDb
+        let open = !s.muted && (s.pushToTalk ? s.keyDown : db > threshold)
+        if s.muted {
+            past.removeAll()
+            hang = min(hang, 1) // muted means now: one faded frame and silence
+        }
         if open {
-            if hang == 0 && !prev.isEmpty { encodeAndSend(prev) } // don't cut off the first syllable
-            hang = s.pushToTalk ? 5 : 15
+            if hang == 0 {
+                // don't cut off the start of the word
+                for (n, old) in past.suffix(s.pushToTalk ? 1 : 3).enumerated() {
+                    encodeAndSend(n == 0 ? faded(old, fadeIn: true) : old)
+                }
+            }
+            hang = s.pushToTalk ? 8 : 25
         }
         if hang > 0 {
-            encodeAndSend(frame)
             hang -= 1
+            encodeAndSend(hang == 0 ? faded(frame, fadeIn: false) : frame)
         }
         let onAir = hang > 0
-        prev = frame
+        if onAir || s.muted {
+            past.removeAll()
+        } else {
+            past.append(frame)
+            if past.count > 3 { past.removeFirst() }
+        }
 
         meterTick += 1
         if meterTick % 2 == 0 {
             let level = shownDb
             DispatchQueue.main.async { self.onMeter?(level, onAir) }
         }
+    }
+
+    private func faded(_ pcm: [Float], fadeIn: Bool) -> [Float] {
+        var out = pcm
+        let step = 1 / Float(pcm.count)
+        for i in 0..<out.count { out[i] *= fadeIn ? Float(i) * step : 1 - Float(i) * step }
+        return out
     }
 
     private func encodeAndSend(_ pcm: [Float]) {
